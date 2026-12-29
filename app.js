@@ -110,7 +110,7 @@ function list(){
     ...(data.loans||[]).map(a=>card('loans',a,[a.intitule,a.banque,a.fin&&'fin le '+fmt('fin',a.fin)])),
     el('h2',{textContent:'Partage'}),
     ...(parent?[btn('Exporter pour l’autre parent',()=>exportAs('parent'),'alt'),btn('Exporter pour les enfants',()=>exportAs('enfant'),'alt')]:[]),
-    btn('Importer une mise à jour',()=>pickFile(askImport),'alt'),btn('Verrouiller',lock,'alt'));
+    btn('Importer une mise à jour des données',()=>pickFile(askImport),'alt'),btn('Verrouiller',lock,'alt'));
 }
 function card(kind,a,parts){
   return btn(parts.filter(Boolean).join(' · ')||'Sans nom',()=>data.role==='parent'?edit(kind,a):view(kind,a),'card');

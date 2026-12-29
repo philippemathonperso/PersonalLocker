@@ -44,7 +44,7 @@ Sur un téléphone qui n'a pas encore de coffre, le mot de passe du fichier impo
 
 ## Mise à jour
 
-Après une modification du code, incrémenter la version du cache dans `sw.js` (`coffre-v4` → `coffre-v5`), sinon les téléphones gardent l'ancienne version. Fermer puis rouvrir l'app deux fois.
+Après une modification du code, incrémenter la version du cache dans `sw.js` (`coffre-v5` → `coffre-v6`), sinon les téléphones gardent l'ancienne version. Fermer puis rouvrir l'app deux fois.
 
 ## Fichiers
 
