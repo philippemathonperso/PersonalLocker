@@ -5,6 +5,8 @@ Petite web app (PWA) pour centraliser en famille les informations de comptes ban
 ## Fonctionnalités
 
 - Fiche par compte : banque, titulaire, type, numéro, IBAN, BIC, adresse, contact, note libre, montant
+- Liste de types de compte, avec ajout libre ; les crédits et prêts sont exclus du total
+- Section **prêts en cours** : intitulé, banque, emprunteur, contrat, dates, taux, assurance, montants
 - Mode **parent** : saisie, modification, total des montants
 - Mode **enfant** : lecture seule, **sans les montants** (ils sont retirés du fichier à l'export)
 - Partage par fichier chiffré (AirDrop)
@@ -42,7 +44,7 @@ Sur un téléphone qui n'a pas encore de coffre, le mot de passe du fichier impo
 
 ## Mise à jour
 
-Après une modification du code, incrémenter la version du cache dans `sw.js` (`coffre-v2` → `coffre-v3`), sinon les téléphones gardent l'ancienne version. Fermer puis rouvrir l'app deux fois.
+Après une modification du code, incrémenter la version du cache dans `sw.js` (`coffre-v4` → `coffre-v5`), sinon les téléphones gardent l'ancienne version. Fermer puis rouvrir l'app deux fois.
 
 ## Fichiers
 
