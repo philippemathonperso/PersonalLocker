@@ -3,6 +3,22 @@ const KEY='coffre-v1', ITER=600000;
 const FIELDS=[['banque','Banque'],['titulaire','Titulaire'],['intitule','Type de compte'],['numero','N° de compte'],['iban','IBAN'],['bic','BIC'],['adresse','Adresse de la banque'],['contact','Contact (nom, téléphone, e-mail)'],['note','Note libre'],['montant','Montant (€)']];
 const RULE='20 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.';
 const strong=pw=>pw.length>=20&&[/\p{Ll}/u,/\p{Lu}/u,/\d/,/[^\p{L}\d]/u].every(r=>r.test(pw));
+const TYPES=['Compte courant','Compte joint','Compte professionnel','Compte à l’étranger','Livret A','Livret Bleu','LDDS','LEP','Livret Jeune','Livret d’épargne','CEL','PEL','Compte à terme','Compte-titres','PEA','PEA-PME','Assurance-vie','Contrat de capitalisation','PER','PEE','PERCO','PERCOL','Compte crypto','Carte prépayée'];
+const OTHER='Autre (saisir)…';
+const isLoan=a=>/^(Crédit|Prêt)/.test(a.intitule||'');
+// Liste connue + types ajoutés à la main, réutilisables d'une fiche à l'autre
+function typeField(value){
+  const all=[...new Set([...TYPES,...data.accounts.map(a=>a.intitule).filter(Boolean)])];
+  const sel=el('select',{},...['',...all,OTHER].map(t=>el('option',{value:t,textContent:t||'Choisir…'})));
+  const free=el('input',{placeholder:'Nouveau type de compte',autocomplete:'off',hidden:true});
+  sel.value=value;sel.onchange=()=>{free.hidden=sel.value!==OTHER};
+  return {nodes:[sel,free],get value(){return sel.value===OTHER?free.value:sel.value}};
+}
+const LOAN_FIELDS=[['intitule','Intitulé du crédit'],['banque','Banque ou organisme'],['titulaire','Emprunteur(s)'],['numero','N° de contrat'],['debut','Date de souscription'],['fin','Date de fin'],['taux','Taux (%)'],['assurance','Assurance emprunteur'],['contact','Contact (nom, téléphone, e-mail)'],['note','Note libre'],['montant','Montant emprunté (€)'],['mensualite','Mensualité (€)'],['restant','Capital restant dû (€)']];
+const AMOUNTS=['montant','mensualite','restant'], DATES=['debut','fin'];
+const KINDS={accounts:{fields:FIELDS,one:'compte',neu:'Nouveau compte'},loans:{fields:LOAN_FIELDS,one:'prêt',neu:'Nouveau prêt'}};
+const strip=o=>Object.fromEntries(Object.entries(o).filter(([k])=>!AMOUNTS.includes(k)));
+const fmt=(k,v)=>DATES.includes(k)?v.split('-').reverse().join('/'):v;
 const app=document.getElementById('app');
 let data=null, pass=null, hiddenAt=0;
 
@@ -26,15 +42,19 @@ const save=async()=>localStorage.setItem(KEY,await seal(data,pass));
 
 // Version enfant : les montants sont retirés des données, pas seulement masqués
 function forChild(d){
-  return {role:'enfant',deleted:d.deleted,accounts:d.accounts.map(({montant,...a})=>a)};
+  return {role:'enfant',deleted:d.deleted,accounts:d.accounts.map(strip),loans:(d.loans||[]).map(strip)};
 }
 // Fusion entre parents : la fiche modifiée en dernier l'emporte
 function merge(mine,theirs){
   const deleted={...mine.deleted};
   for(const [id,t] of Object.entries(theirs.deleted||{})) deleted[id]=Math.max(t,deleted[id]||0);
-  const by=new Map();
-  for(const a of [...mine.accounts,...theirs.accounts]) if(!by.has(a.id)||a.maj>by.get(a.id).maj) by.set(a.id,a);
-  return {role:mine.role,deleted,accounts:[...by.values()].filter(a=>!(deleted[a.id]>=a.maj))};
+  const out={role:mine.role,deleted};
+  for(const kind of Object.keys(KINDS)){
+    const by=new Map();
+    for(const a of [...(mine[kind]||[]),...(theirs[kind]||[])]) if(!by.has(a.id)||a.maj>by.get(a.id).maj) by.set(a.id,a);
+    out[kind]=[...by.values()].filter(a=>!(deleted[a.id]>=a.maj));
+  }
+  return out;
 }
 
 function el(tag,props={},...kids){const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n}
@@ -81,33 +101,42 @@ function lock(){
 }
 function list(){
   const parent=data.role==='parent';
-  const total=data.accounts.reduce((s,a)=>s+(parseFloat(String(a.montant||'').replace(/\s/g,'').replace(',','.'))||0),0);
+  const total=data.accounts.filter(a=>!isLoan(a)).reduce((s,a)=>s+(parseFloat(String(a.montant||'').replace(/\s/g,'').replace(',','.'))||0),0);
   show(el('h1',{textContent:parent?'Nos comptes':'Les comptes'}),
-    ...(parent?[el('p',{textContent:'Total : '+total.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})}),btn('+ Ajouter un compte',()=>edit())]:[]),
-    ...data.accounts.map(a=>btn([a.banque,a.intitule,a.titulaire].filter(Boolean).join(' · ')||'Sans nom',()=>parent?edit(a):view(a),'card')),
+    ...(parent?[el('p',{textContent:'Total hors crédits : '+total.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})}),btn('+ Ajouter un compte',()=>edit('accounts'))]:[]),
+    ...data.accounts.map(a=>card('accounts',a,[a.banque,a.intitule,a.titulaire])),
+    el('h2',{textContent:'Prêts en cours'}),
+    ...(parent?[btn('+ Ajouter un prêt',()=>edit('loans'))]:[]),
+    ...(data.loans||[]).map(a=>card('loans',a,[a.intitule,a.banque,a.fin&&'fin le '+fmt('fin',a.fin)])),
+    el('h2',{textContent:'Partage'}),
     ...(parent?[btn('Exporter pour l’autre parent',()=>exportAs('parent'),'alt'),btn('Exporter pour les enfants',()=>exportAs('enfant'),'alt')]:[]),
     btn('Importer une mise à jour',()=>pickFile(askImport),'alt'),btn('Verrouiller',lock,'alt'));
 }
-function view(a){
-  show(...FIELDS.filter(([k])=>a[k]).flatMap(([k,l])=>[el('label',{textContent:l}),el('textarea',{readOnly:true,rows:k==='note'||k==='adresse'?3:1,value:a[k]})]),btn('Retour',list));
+function card(kind,a,parts){
+  return btn(parts.filter(Boolean).join(' · ')||'Sans nom',()=>data.role==='parent'?edit(kind,a):view(kind,a),'card');
 }
-function edit(a){
-  const inputs={};
-  const rows=FIELDS.flatMap(([k,l])=>{
+function view(kind,a){
+  show(...KINDS[kind].fields.filter(([k])=>a[k]).flatMap(([k,l])=>[el('label',{textContent:l}),el('textarea',{readOnly:true,rows:k==='note'||k==='adresse'?3:1,value:fmt(k,a[k])})]),btn('Retour',list));
+}
+function edit(kind,a){
+  const inputs={}, K=KINDS[kind];
+  const rows=K.fields.flatMap(([k,l])=>{
+    if(k==='intitule'&&kind==='accounts'){inputs[k]=typeField(a?.[k]||'');return [el('label',{textContent:l}),...inputs[k].nodes]}
     const multi=k==='note'||k==='adresse';
     inputs[k]=el(multi?'textarea':'input',{value:a?.[k]||'',autocomplete:'off'});
-    if(k==='montant')inputs[k].inputMode='decimal';
+    if(AMOUNTS.includes(k)||k==='taux')inputs[k].inputMode='decimal';
+    if(DATES.includes(k))inputs[k].type='date';
     return [el('label',{textContent:l}),inputs[k]];
   });
-  show(el('h2',{textContent:a?'Modifier':'Nouveau compte'}),el('p',{textContent:'Jamais de mot de passe, code ou numéro de carte.'}),...rows,
+  show(el('h2',{textContent:a?'Modifier':K.neu}),el('p',{textContent:'Jamais de mot de passe, code ou numéro de carte.'}),...rows,
     btn('Enregistrer',async()=>{
       const n={id:a?.id||crypto.randomUUID(),maj:Date.now()};
-      for(const [k] of FIELDS)n[k]=inputs[k].value.trim();
-      data.accounts=[...data.accounts.filter(x=>x.id!==n.id),n];await save();list();
+      for(const [k] of K.fields)n[k]=inputs[k].value.trim();
+      data[kind]=[...(data[kind]||[]).filter(x=>x.id!==n.id),n];await save();list();
     }),btn('Annuler',list,'alt'),
     ...(a?[btn('Supprimer',async()=>{
-      if(!confirm('Supprimer ce compte ?'))return;
-      data.deleted[a.id]=Date.now();data.accounts=data.accounts.filter(x=>x.id!==a.id);await save();list();
+      if(!confirm('Supprimer ce '+K.one+' ?'))return;
+      data.deleted[a.id]=Date.now();data[kind]=data[kind].filter(x=>x.id!==a.id);await save();list();
     },'alt')]:[]));
 }
 function exportAs(role){
