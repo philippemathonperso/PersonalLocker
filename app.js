@@ -1,6 +1,6 @@
 'use strict';
 const KEY='coffre-v1', ITER=600000;
-const FIELDS=[['banque','Banque'],['titulaire','Titulaire'],['intitule','Type de compte'],['numero','N° de compte'],['iban','IBAN'],['bic','BIC'],['adresse','Adresse de la banque'],['contact','Contact (nom, téléphone, e-mail)'],['note','Note libre'],['montant','Montant (€)']];
+const FIELDS=[['banque','Banque'],['titulaire','Titulaire'],['intitule','Type de compte'],['numero','N° de compte'],['iban','IBAN'],['bic','BIC'],['adresse','Adresse de la banque'],['contact','Contact (nom, téléphone, e-mail)'],['note','Note libre'],['montant','Montant (€)'],['dispo','Disponibilité'],['deblocage','Date de déblocage (si bloqué)'],['versement','Versement mensuel prévu (€)'],['rendement','Rendement annuel estimé (%)']];
 const RULE='20 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.';
 const strong=pw=>pw.length>=20&&[/\p{Ll}/u,/\p{Lu}/u,/\d/,/[^\p{L}\d]/u].every(r=>r.test(pw));
 const TYPES=['Compte courant','Compte joint','Compte professionnel','Compte à l’étranger','Livret A','Livret Bleu','LDDS','LEP','Livret Jeune','Livret d’épargne','CEL','PEL','Compte à terme','Compte-titres','PEA','PEA-PME','Assurance-vie','Contrat de capitalisation','PER','PEE','PERCO','PERCOL','Compte crypto','Carte prépayée'];
@@ -15,7 +15,26 @@ function typeField(value){
   return {nodes:[sel,free],get value(){return sel.value===OTHER?free.value:sel.value}};
 }
 const LOAN_FIELDS=[['intitule','Intitulé du crédit'],['banque','Banque ou organisme'],['titulaire','Emprunteur(s)'],['numero','N° de contrat'],['debut','Date de souscription'],['fin','Date de fin'],['taux','Taux (%)'],['assurance','Assurance emprunteur'],['contact','Contact (nom, téléphone, e-mail)'],['note','Note libre'],['montant','Montant emprunté (€)'],['mensualite','Mensualité (€)'],['restant','Capital restant dû (€)']];
-const AMOUNTS=['montant','mensualite','restant'], DATES=['debut','fin'];
+const AMOUNTS=['montant','mensualite','restant','versement','rendement'], DATES=['debut','fin','deblocage'];
+const num=v=>parseFloat(String(v||'').replace(/\s/g,'').replace(',','.'))||0;
+const eur=n=>n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const today=()=>new Date().toLocaleDateString('sv-SE');
+// Sans choix explicite, ces types sont considérés comme bloqués
+const dispoOf=a=>a.dispo||(/^(PER|PEE|PERCO|PERCOL|Compte à terme)$/.test(a.intitule||'')?'Bloqué':'Disponible');
+// Bloqué sans date de déblocage : reste bloqué
+const freeAt=(a,date)=>dispoOf(a)!=='Bloqué'||(!!a.deblocage&&a.deblocage<=date);
+// Valeur après n années : intérêts composés annuels + versements
+function valueIn(a,n){
+  const r=num(a.rendement)/100, v=12*num(a.versement), g=(1+r)**n;
+  return num(a.montant)*g+(r?v*(g-1)/r:v*n);
+}
+function project(d,year){
+  const now=+today().slice(0,4), date=year===now?today():year+'-12-31';
+  const rows=d.accounts.filter(a=>!isLoan(a)).map(a=>({a,value:valueIn(a,year-now),free:freeAt(a,date)}));
+  const sum=f=>rows.filter(r=>r.free===f).reduce((s,r)=>s+r.value,0);
+  const loans=(d.loans||[]).filter(l=>!l.fin||l.fin.slice(0,4)>=String(year));
+  return {rows,free:sum(true),blocked:sum(false),monthly:loans.reduce((s,l)=>s+num(l.mensualite),0)};
+}
 const KINDS={accounts:{fields:FIELDS,one:'compte',neu:'Nouveau compte'},loans:{fields:LOAN_FIELDS,one:'prêt',neu:'Nouveau prêt'}};
 const strip=o=>Object.fromEntries(Object.entries(o).filter(([k])=>!AMOUNTS.includes(k)));
 const fmt=(k,v)=>DATES.includes(k)?v.split('-').reverse().join('/'):v;
@@ -101,9 +120,10 @@ function lock(){
 }
 function list(){
   const parent=data.role==='parent';
-  const total=data.accounts.filter(a=>!isLoan(a)).reduce((s,a)=>s+(parseFloat(String(a.montant||'').replace(/\s/g,'').replace(',','.'))||0),0);
+  const now=parent?project(data,+today().slice(0,4)):null;
   show(el('h1',{textContent:parent?'Nos comptes':'Les comptes'}),
-    ...(parent?[el('p',{textContent:'Total hors crédits : '+total.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})}),btn('+ Ajouter un compte',()=>edit('accounts'))]:[]),
+    ...(parent?[el('p',{textContent:'Disponible : '+eur(now.free)}),el('p',{textContent:'Bloqué : '+eur(now.blocked)}),el('p',{textContent:'Total hors crédits : '+eur(now.free+now.blocked)}),
+      btn('Argent disponible / bloqué',availability),btn('Projection des liquidités',projection),btn('+ Ajouter un compte',()=>edit('accounts'))]:[]),
     ...data.accounts.map(a=>card('accounts',a,[a.banque,a.intitule,a.titulaire])),
     el('h2',{textContent:'Prêts en cours'}),
     ...(parent?[btn('+ Ajouter un prêt',()=>edit('loans'))]:[]),
@@ -115,6 +135,34 @@ function list(){
 function card(kind,a,parts){
   return btn(parts.filter(Boolean).join(' · ')||'Sans nom',()=>data.role==='parent'?edit(kind,a):view(kind,a),'card');
 }
+const lineOf=r=>card('accounts',r.a,[r.a.banque,r.a.intitule,eur(r.value),!r.free&&r.a.deblocage&&'libre le '+fmt('deblocage',r.a.deblocage)]);
+function availability(){
+  if(data.role!=='parent')return list();
+  const p=project(data,+today().slice(0,4));
+  show(el('h1',{textContent:'Disponible / bloqué'}),
+    el('h2',{textContent:'Argent disponible : '+eur(p.free)}),...p.rows.filter(r=>r.free).map(lineOf),
+    el('h2',{textContent:'Argent bloqué : '+eur(p.blocked)}),...p.rows.filter(r=>!r.free).map(lineOf),
+    btn('Retour',list,'alt'));
+}
+function projection(){
+  if(data.role!=='parent')return list();
+  const now=+today().slice(0,4);
+  const last=Math.max(now+40,...data.accounts.map(a=>+(a.deblocage||'').slice(0,4)));
+  const out=el('div'), title=el('h2');
+  const slider=el('input',{type:'range',min:now,max:last,step:1,value:now});
+  const draw=()=>{
+    const year=+slider.value, p=project(data,year);
+    title.textContent=year===now?'Aujourd’hui':'Fin '+year;
+    out.replaceChildren(el('h1',{textContent:eur(p.free)}),el('p',{textContent:'de liquidités disponibles'}),
+      el('p',{textContent:'Encore bloqué : '+eur(p.blocked)}),el('p',{textContent:'Mensualités de prêts en cours : '+eur(p.monthly)}),
+      ...p.rows.filter(r=>r.free).map(lineOf));
+  };
+  slider.oninput=draw;
+  show(el('h1',{textContent:'Projection'}),el('p',{className:'err',textContent:'⚠️ Montants bruts : l’imposition à la sortie (impôt sur le revenu, prélèvements sociaux) n’est pas prise en compte.'}),title,slider,out,
+    el('p',{textContent:'Estimation hors frais, retraits et inflation. Rendement et versements tels que saisis (zéro si vides). Les mensualités de prêts ne sont pas déduites.'}),
+    btn('Retour',list,'alt'));
+  draw();
+}
 function view(kind,a){
   show(...KINDS[kind].fields.filter(([k])=>a[k]).flatMap(([k,l])=>[el('label',{textContent:l}),el('textarea',{readOnly:true,rows:k==='note'||k==='adresse'?3:1,value:fmt(k,a[k])})]),btn('Retour',list));
 }
@@ -122,12 +170,17 @@ function edit(kind,a){
   const inputs={}, K=KINDS[kind];
   const rows=K.fields.flatMap(([k,l])=>{
     if(k==='intitule'&&kind==='accounts'){inputs[k]=typeField(a?.[k]||'');return [el('label',{textContent:l}),...inputs[k].nodes]}
+    if(k==='dispo'){
+      inputs[k]=el('select',{},...['Disponible','Bloqué'].map(t=>el('option',{value:t,textContent:t})));
+      inputs[k].value=dispoOf(a||{});return [el('label',{textContent:l}),inputs[k]];
+    }
     const multi=k==='note'||k==='adresse';
     inputs[k]=el(multi?'textarea':'input',{value:a?.[k]||'',autocomplete:'off'});
     if(AMOUNTS.includes(k)||k==='taux')inputs[k].inputMode='decimal';
     if(DATES.includes(k))inputs[k].type='date';
     return [el('label',{textContent:l}),inputs[k]];
   });
+  if(kind==='accounts'&&!a){const [sel]=inputs.intitule.nodes;sel.addEventListener('change',()=>{inputs.dispo.value=dispoOf({intitule:sel.value})})}
   show(el('h2',{textContent:a?'Modifier':K.neu}),el('p',{textContent:'Jamais de mot de passe, code ou numéro de carte.'}),...rows,
     btn('Enregistrer',async()=>{
       const n={id:a?.id||crypto.randomUUID(),maj:Date.now()};
